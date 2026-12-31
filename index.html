@@ -170,7 +170,7 @@ async function shrink(file) {
     const s = Math.min(1, 900 / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = img.width * s; c.height = img.height * s;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return await new Promise((done, fail) => c.toBlob(x => x ? done(x) : fail(new Error('photo')), 'image/jpeg', .7));
+    return c.toDataURL('image/jpeg', .7);
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -181,12 +181,15 @@ $('form').onsubmit = async e => {
   try {
     const rating = +$('rating').value, body = $('text').value.trim();
     if (!body) throw new Error('empty');
-    const blob = await shrink($('photo').files[0]);
-    const photo = Date.now() + '-' + Math.random().toString(36).slice(2, 10) + '.jpg';
-    await api('/storage/v1/object/photos/' + photo, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
-    await send('posts', { place_id: p.id, place_name: p.name.slice(0, 200), rating, body, photo });
+    const image = await shrink($('photo').files[0]);
+    $('msg').textContent = 'checking your post… 👀';
+    await api('/functions/v1/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ place_id: p.id, place_name: p.name.slice(0, 200), rating, body, image }) });
     if (current === p) { $('form').reset(); $('form').hidden = true; $('msg').textContent = 'Posted! 🎉'; showPosts(); }
-  } catch { $('msg').textContent = "Couldn't post that. Try again."; }
+  } catch (err) {
+    $('msg').textContent = err.message === '422' ? "That pic or wording isn't allowed 🚫"
+      : err.message === '503' ? 'Photo checker is busy. Try again later.'
+      : "Couldn't post that. Try again.";
+  }
   button.disabled = false;
 };
 
