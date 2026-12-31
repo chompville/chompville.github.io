@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lou Eats</title>
+<meta name="theme-color" content="#7b2ff7">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;font:16px system-ui,sans-serif;color:#fff;background:#17131f}
+header{padding:12px 16px 14px;background:linear-gradient(120deg,#7b2ff7,#ff3d81);color:#fff;border-radius:0 0 24px 24px}
+h1{font-size:28px;font-weight:900;margin:0 0 8px}
+input,textarea,select,button{font:inherit;border-radius:999px;border:2px solid #3a3350;padding:12px 16px;background:#241f35;color:#fff}
+textarea{border-radius:18px}
+#search{width:100%;background:#fff;color:#111;border:0}
+#map{flex:1;min-height:0;margin-top:-14px;z-index:0}
+header{position:relative;z-index:1}
+#status{padding:8px 16px;font-size:14px;text-align:center}
+#sheet{position:fixed;inset:auto 0 0 0;max-height:80dvh;overflow:auto;background:#17131f;border-radius:28px 28px 0 0;box-shadow:0 -6px 24px #0008;padding:18px;z-index:1000}
+#sheet h2{margin:0 0 4px;font-size:22px}
+button{background:#d4ff3f;color:#111;border:0;font-weight:800}
+#checkin,#form button{width:100%;font-size:18px}
+button:disabled{opacity:.5}
+.plain{background:#2f2943;color:#fff;float:right}
+textarea,select,#photo{width:100%;margin:6px 0}
+.post{padding:12px;margin-top:12px;background:#241f35;border-radius:20px;white-space:pre-wrap}
+.post img{width:100%;border-radius:16px;display:block;margin-top:8px}
+</style>
+</head>
+<body>
+<header><h1>Lou Eats 🍔📸</h1><input id="search" type="search" placeholder="🔎 what u craving?" aria-label="Search food spots"></header>
+<div id="status">finding the food… 🍟</div>
+<div id="map"></div>
+<div id="sheet" hidden>
+  <button class="plain" id="close">Close</button>
+  <h2 id="name"></h2>
+  <div id="info"></div>
+  <p><button id="checkin">📍 I'm here!</button></p>
+  <div id="msg" role="status"></div>
+  <form id="form" hidden>
+    <input id="photo" type="file" accept="image/*" capture="environment" required aria-label="Take a picture">
+    <select id="rating" aria-label="Rating">
+      <option value="5">★★★★★ Loved it</option><option value="4">★★★★ Good</option><option value="3">★★★ Okay</option><option value="2">★★ Not great</option><option value="1">★ Skip it</option>
+    </select>
+    <textarea id="text" rows="3" maxlength="500" placeholder="spill… was it good? 👀" required></textarea>
+    <button>Post it 🚀</button>
+  </form>
+  <div id="posts"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>window.L || document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>')</script>
+<script>
+if (!window.L) document.getElementById('status').textContent = "Map can't load here 😕 Open the website link in Safari or Chrome, not a file preview.";
+</script>
+<script>
+const RADIUS = 120; // meters you must be within to post
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+
+const map = L.map('map', { preferCanvas: true }).setView([38.2527, -85.7585], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let places = [], current = null;
+
+function draw() {
+  const q = $('search').value.trim().toLowerCase();
+  layer.clearLayers();
+  const shown = places.filter(p => (p.name + ' ' + p.kind).toLowerCase().includes(q));
+  shown.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: ['#ff3d81', '#7b2ff7', '#ff8a00', '#00a878'][p.name.length % 4], fillOpacity: .9 })
+    .on('click', () => open(p)).addTo(layer));
+  $('status').textContent = shown.length + ' spots. tap a dot 👇';
+}
+
+async function getPlaces() {
+  const query = `[out:json][timeout:60];
+area["ISO3166-2"="US-KY"]->.ky;
+rel(area.ky)["boundary"="administrative"]["name"="Jefferson County"];
+map_to_area->.lou;
+nwr["amenity"~"^(restaurant|fast_food|cafe|bar|pub|ice_cream|food_court)$"]["name"](area.lou);
+out center tags;`;
+  try {
+    const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: query }) });
+    if (!res.ok) throw new Error(res.status);
+    const found = (await res.json()).elements.map(e => ({
+      id: e.type + e.id, name: e.tags.name,
+      lat: e.lat ?? e.center.lat, lon: e.lon ?? e.center.lon,
+      kind: [e.tags.amenity, e.tags.cuisine].filter(Boolean).join(' · ').replace(/_/g, ' '),
+      address: [e.tags['addr:housenumber'], e.tags['addr:street']].filter(Boolean).join(' ')
+    }));
+    if (!found.length) throw new Error('empty');
+    places = found; save('places', places); draw();
+  } catch {
+    if (places.length) draw();
+    else $('status').textContent = "Couldn't load food spots. Refresh in a minute.";
+  }
+}
+
+function showPosts() {
+  const list = load('posts', []).filter(p => p.place === current.id);
+  $('posts').replaceChildren(...(list.length ? list : [null]).map(p => {
+    const d = document.createElement('div'); d.className = 'post';
+    if (!p) { d.textContent = 'nobody posted yet… be first 👑'; return d; }
+    d.textContent = '★'.repeat(p.rating) + '  ' + p.date + '\n' + p.text;
+    const img = new Image(); img.src = p.photo; img.alt = 'Photo from this visit'; d.append(img);
+    return d;
+  }));
+}
+
+function open(p) {
+  current = p;
+  $('name').textContent = p.name;
+  $('info').textContent = [p.kind, p.address].filter(Boolean).join(' · ');
+  $('msg').textContent = ''; $('form').reset(); $('form').hidden = true;
+  $('checkin').disabled = false; $('sheet').hidden = false; showPosts();
+}
+
+$('close').onclick = () => { $('sheet').hidden = true; current = null; };
+$('search').oninput = draw;
+
+$('checkin').onclick = () => {
+  const p = current;
+  if (!navigator.geolocation) return void ($('msg').textContent = "This browser can't share location.");
+  $('msg').textContent = 'Checking your location…';
+  navigator.geolocation.getCurrentPosition(pos => {
+    if (current !== p) return;
+    const meters = map.distance([pos.coords.latitude, pos.coords.longitude], [p.lat, p.lon]);
+    const ok = meters <= RADIUS;
+    $('form').hidden = !ok;
+    $('msg').textContent = ok ? "You're here. Take a picture and tell people what you thought."
+      : `You're about ${(meters / 1609.34).toFixed(2)} miles away. Get closer to post.`;
+  }, () => { $('msg').textContent = 'Allow location access to post a review.'; },
+  { enableHighAccuracy: true, timeout: 15000 });
+};
+
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const s = Math.min(1, 900 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = img.width * s; c.height = img.height * s;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .7);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const p = current, button = e.submitter;
+  button.disabled = true;
+  try {
+    const post = { place: p.id, rating: +$('rating').value, text: $('text').value.trim(), date: new Date().toLocaleDateString(), photo: await shrink($('photo').files[0]) };
+    if (!save('posts', [post, ...load('posts', [])])) throw new Error('full');
+    $('form').reset(); $('form').hidden = true; $('msg').textContent = 'Posted!'; showPosts();
+  } catch { $('msg').textContent = "Couldn't save that post. Try another photo."; }
+  button.disabled = false;
+};
+
+places = load('places', []);
+if (places.length) draw();
+getPlaces();
+</script>
+</body>
+</html>
