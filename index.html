@@ -10,6 +10,7 @@
 *{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;font:16px system-ui,sans-serif;color:#fff;background:#17131f}
 header{padding:12px 16px 14px;background:linear-gradient(120deg,#7b2ff7,#ff3d81);color:#fff;border-radius:0 0 24px 24px}
+#latest{float:right;padding:8px 14px}
 h1{font-size:28px;font-weight:900;margin:0 0 8px}
 input,textarea,select,button{font:inherit;border-radius:999px;border:2px solid #3a3350;padding:12px 16px;background:#241f35;color:#fff}
 textarea{border-radius:18px}
@@ -30,7 +31,7 @@ textarea,select,#photo{width:100%;margin:6px 0}
 </style>
 </head>
 <body>
-<header><h1>Chompville 🍔📸</h1><input id="search" type="search" placeholder="🔎 what u craving?" aria-label="Search food spots"></header>
+<header><button type="button" id="latest">🔥 Latest</button><h1>Chompville 🍔📸</h1><input id="search" type="search" placeholder="🔎 what u craving?" aria-label="Search food spots"></header>
 <div id="status">finding the food… 🍟</div>
 <div id="map"></div>
 <div id="sheet" hidden>
@@ -108,29 +109,31 @@ out center tags;`;
   }
 }
 
-async function showPosts() {
-  const p = current;
+let request = 0;
+async function showPosts(all) {
+  const p = current, mine = ++request;
   $('posts').textContent = 'loading posts…';
   let list;
   try {
-    list = await (await api('/rest/v1/posts?select=id,rating,body,photo,created_at&order=created_at.desc&limit=30&place_id=eq.' + encodeURIComponent(p.id))).json();
+    const which = all ? 'neq.test' : 'eq.' + encodeURIComponent(p.id);
+    list = await (await api('/rest/v1/posts?select=id,place_name,rating,body,photo,created_at&order=created_at.desc&limit=30&place_id=' + which)).json();
   } catch {
-    if (current === p) $('posts').textContent = "couldn't load posts 😕";
+    if (mine === request) $('posts').textContent = "couldn't load posts 😕";
     return;
   }
-  if (current !== p) return;
+  if (mine !== request) return;
   const reported = load('reported', []);
   list = list.filter(x => !reported.includes(x.id));
   if (!list.length) return void ($('posts').textContent = 'nobody posted yet… be first 👑');
   $('posts').replaceChildren(...list.map(x => {
     const d = document.createElement('div'); d.className = 'post';
-    d.textContent = '★'.repeat(x.rating) + '  ' + new Date(x.created_at).toLocaleDateString() + '\n' + x.body;
+    d.textContent = (all ? '📍 ' + x.place_name + '\n' : '') + '★'.repeat(x.rating) + '  ' + new Date(x.created_at).toLocaleDateString() + '\n' + x.body;
     const img = new Image(); img.src = DB + '/storage/v1/object/public/photos/' + encodeURIComponent(x.photo); img.alt = 'Photo from this visit';
     const flag = document.createElement('button'); flag.type = 'button'; flag.className = 'flag'; flag.textContent = '🚩 Report';
     flag.onclick = async () => {
       if (!confirm('Report this post?')) return;
       try { await send('reports', { post_id: x.id }); save('reported', [...reported, x.id]); d.textContent = 'Reported. Thanks!'; }
-      catch { flag.textContent = "Couldn't report, try again"; }
+      catch { flag.textContent = "Couldn't report (limit is 1 a day)"; }
     };
     d.append(img, flag);
     return d;
@@ -142,11 +145,18 @@ function open(p) {
   $('name').textContent = p.name;
   $('info').textContent = [p.kind, p.address].filter(Boolean).join(' · ');
   $('msg').textContent = ''; $('form').reset(); $('form').hidden = true;
-  $('checkin').disabled = false; $('sheet').hidden = false; showPosts();
+  $('checkin').hidden = false; $('checkin').disabled = false; $('sheet').hidden = false; $('sheet').scrollTop = 0; showPosts();
 }
 
 $('close').onclick = () => { $('sheet').hidden = true; current = null; };
 $('search').oninput = draw;
+$('latest').onclick = () => {
+  current = null;
+  $('name').textContent = '🔥 Latest posts';
+  $('info').textContent = $('msg').textContent = '';
+  $('form').hidden = true; $('checkin').hidden = true;
+  $('sheet').hidden = false; $('sheet').scrollTop = 0; showPosts(true);
+};
 
 $('checkin').onclick = () => {
   const p = current;
