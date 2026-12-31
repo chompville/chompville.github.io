@@ -57,7 +57,7 @@ textarea,select,#photo{width:100%;margin:6px 0}
 if (!window.L) document.getElementById('status').textContent = "Map can't load here 😕 Open the website link in Safari or Chrome, not a file preview.";
 </script>
 <script>
-const RADIUS = 120; // meters you must be within to post
+const RADIUS = 200; // meters you must be within to post
 const DB = 'https://nhcplrlzmulijnlxgvmw.supabase.co';
 const KEY = 'sb_publishable_2b6vWl1eOSW2EdEVsaL6Hw_0kW_NYoT'; // public key, safe in a website
 async function api(path, options = {}) {
@@ -74,6 +74,26 @@ const map = L.map('map', { preferCanvas: true }).setView([38.2527, -85.7585], 12
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
 const layer = L.layerGroup().addTo(map);
 let places = [], current = null;
+let county = [], extra = []; // county = official list, extra = ones the main map lacks
+const norm = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+function merge() {
+  extra = county.filter(c => !places.some(p => {
+    const a = norm(p.name), b = norm(c.name);
+    return Math.abs(p.lat - c.lat) < .003 && Math.abs(p.lon - c.lon) < .003 && (a.includes(b) || b.includes(a));
+  }));
+  draw();
+}
+async function getCounty() {
+  const all = [];
+  try {
+    for (let i = 0; i < 40; i++) {
+      const res = await fetch(DB + '/storage/v1/object/public/data/places-' + i + '.json');
+      if (!res.ok) break;
+      all.push(...await res.json());
+    }
+  } catch {}
+  county = all; merge();
+}
 let hot = new Set(); // spots that have posts
 async function getHot() {
   try {
@@ -87,11 +107,12 @@ function draw() {
   const clean = t => t.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
   const q = clean($('search').value);
   layer.clearLayers();
-  const shown = places.filter(p => clean(p.name + ' ' + p.kind).includes(q));
+  const all = places.concat(extra);
+  const shown = all.filter(p => clean(p.name + ' ' + p.kind).includes(q));
   shown.filter(p => hot.has(p.id)).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 18, stroke: false, fillColor: '#ffd400', fillOpacity: .55, interactive: false }).addTo(layer));
   shown.sort((a, b) => hot.has(a.id) - hot.has(b.id)).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: ['#ff3d81', '#7b2ff7', '#ff8a00', '#00a878'][p.name.length % 4], fillOpacity: .9 })
     .on('click', () => open(p)).addTo(layer));
-  $('status').textContent = places.length ? shown.length + ' spots. tap a dot 👇 glowing = has posts ✨' : 'finding the food… 🍟';
+  $('status').textContent = all.length ? shown.length + ' spots. tap a dot 👇 glowing = has posts ✨' : 'finding the food… 🍟';
 }
 
 async function getPlaces() {
@@ -111,7 +132,7 @@ out center tags;`;
       address: [e.tags['addr:housenumber'], e.tags['addr:street']].filter(Boolean).join(' ')
     }));
     if (!found.length) throw new Error('empty');
-    places = found; save('places2', places); draw();
+    places = found; save('places2', places); merge();
   } catch {
     if (places.length) draw();
     else $('status').textContent = "Couldn't load food spots. Refresh in a minute.";
@@ -217,6 +238,7 @@ places = load('places2', []);
 if (places.length) draw();
 getPlaces();
 getHot();
+getCounty();
 </script>
 </body>
 </html>
