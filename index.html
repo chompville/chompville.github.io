@@ -74,15 +74,24 @@ const map = L.map('map', { preferCanvas: true }).setView([38.2527, -85.7585], 12
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
 const layer = L.layerGroup().addTo(map);
 let places = [], current = null;
+let hot = new Set(); // spots that have posts
+async function getHot() {
+  try {
+    const rows = await (await api('/rest/v1/posts?select=place_id&order=created_at.desc&limit=1000')).json();
+    hot = new Set(rows.map(r => r.place_id));
+    draw();
+  } catch {}
+}
 
 function draw() {
   const clean = t => t.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
   const q = clean($('search').value);
   layer.clearLayers();
   const shown = places.filter(p => clean(p.name + ' ' + p.kind).includes(q));
-  shown.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: ['#ff3d81', '#7b2ff7', '#ff8a00', '#00a878'][p.name.length % 4], fillOpacity: .9 })
+  shown.filter(p => hot.has(p.id)).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 18, stroke: false, fillColor: '#ffd400', fillOpacity: .55, interactive: false }).addTo(layer));
+  shown.sort((a, b) => hot.has(a.id) - hot.has(b.id)).forEach(p => L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: ['#ff3d81', '#7b2ff7', '#ff8a00', '#00a878'][p.name.length % 4], fillOpacity: .9 })
     .on('click', () => open(p)).addTo(layer));
-  $('status').textContent = shown.length + ' spots. tap a dot 👇';
+  $('status').textContent = places.length ? shown.length + ' spots. tap a dot 👇 glowing = has posts ✨' : 'finding the food… 🍟';
 }
 
 async function getPlaces() {
@@ -195,6 +204,7 @@ $('form').onsubmit = async e => {
     $('msg').textContent = 'checking your post… 👀';
     await api('/functions/v1/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ place_id: p.id, place_name: p.name.slice(0, 200), rating, body, image }) });
     if (current === p) { $('form').reset(); $('form').hidden = true; $('msg').textContent = 'Posted! 🎉'; showPosts(); }
+    getHot();
   } catch (err) {
     $('msg').textContent = err.message === '422' ? "That pic or wording isn't allowed 🚫"
       : err.message === '503' ? 'Photo checker is busy. Try again later.'
@@ -206,6 +216,7 @@ $('form').onsubmit = async e => {
 places = load('places2', []);
 if (places.length) draw();
 getPlaces();
+getHot();
 </script>
 </body>
 </html>
